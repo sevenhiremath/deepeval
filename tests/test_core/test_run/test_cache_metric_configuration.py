@@ -1,4 +1,5 @@
 from deepeval.metrics import GEval
+from deepeval.metrics.agent_loop_detection import AgentLoopDetectionMetric
 from deepeval.metrics.g_eval import Rubric
 from deepeval.models import DeepEvalBaseLLM
 from deepeval.test_case import SingleTurnParams
@@ -79,3 +80,70 @@ def test_rubric_added_after_caching_does_not_reuse_cached_score():
     assert getattr(cached, "rubric", None) is None
 
     assert not Cache.same_metric_configs(_geval(STRICT), cached)
+
+
+def test_agent_loop_detection_same_settings_reuses_cached_score():
+    metric = AgentLoopDetectionMetric(
+        repetition_threshold=7,
+        similarity_threshold=0.9,
+        check_tool_repetition=True,
+        check_reasoning_stagnation=False,
+        check_call_graph_cycles=True,
+    )
+    cached = _as_read_from_cache_file(Cache.create_metric_configuration(metric))
+
+    same_metric = AgentLoopDetectionMetric(
+        repetition_threshold=7,
+        similarity_threshold=0.9,
+        check_tool_repetition=True,
+        check_reasoning_stagnation=False,
+        check_call_graph_cycles=True,
+    )
+    assert Cache.same_metric_configs(same_metric, cached)
+
+
+def test_agent_loop_detection_changed_settings_invalidate_cache():
+    base = AgentLoopDetectionMetric(
+        repetition_threshold=7,
+        similarity_threshold=0.85,
+        check_tool_repetition=True,
+        check_reasoning_stagnation=True,
+        check_call_graph_cycles=True,
+    )
+    cached = _as_read_from_cache_file(Cache.create_metric_configuration(base))
+
+    assert not Cache.same_metric_configs(
+        AgentLoopDetectionMetric(repetition_threshold=3), cached
+    )
+    assert not Cache.same_metric_configs(
+        AgentLoopDetectionMetric(
+            repetition_threshold=7, similarity_threshold=0.7
+        ),
+        cached,
+    )
+    assert not Cache.same_metric_configs(
+        AgentLoopDetectionMetric(
+            repetition_threshold=7, check_tool_repetition=False
+        ),
+        cached,
+    )
+    assert not Cache.same_metric_configs(
+        AgentLoopDetectionMetric(
+            repetition_threshold=7, check_reasoning_stagnation=False
+        ),
+        cached,
+    )
+    assert not Cache.same_metric_configs(
+        AgentLoopDetectionMetric(
+            repetition_threshold=7, check_call_graph_cycles=False
+        ),
+        cached,
+    )
+
+
+def test_agent_loop_detection_legacy_cache_entry_misses():
+    # Legacy cache entries written before loop settings were stored omit all 5 fields.
+    legacy = _as_read_from_cache_file(
+        MetricConfiguration(threshold=0.5, include_reason=True)
+    )
+    assert not Cache.same_metric_configs(AgentLoopDetectionMetric(), legacy)
